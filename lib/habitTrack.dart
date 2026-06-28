@@ -3,6 +3,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:confetti/confetti.dart';
 import 'dart:math';
+import 'dart:convert';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'auth_service.dart';
+import 'auth_page.dart';
+import 'firebase_service.dart';
 
 
 
@@ -57,6 +62,41 @@ class Habit {
     }
 
     return completedThisWeek / 7.0;
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'id': id,
+      'name': name,
+      'emoji': emoji,
+      'color': color.value,
+      'category': category,
+      'currentStreak': currentStreak,
+      'bestStreak': bestStreak,
+      'lastCompleted': lastCompleted?.toIso8601String(),
+      'completedDates': completedDates.map((date) => date.toIso8601String()).toList(),
+      'totalCompleted': totalCompleted,
+    };
+  }
+
+  factory Habit.fromJson(Map<String, dynamic> json) {
+    return Habit(
+      id: json['id'] as String,
+      name: json['name'] as String,
+      emoji: json['emoji'] as String,
+      color: Color(json['color'] as int),
+      category: json['category'] as String,
+      currentStreak: json['currentStreak'] as int? ?? 0,
+      bestStreak: json['bestStreak'] as int? ?? 0,
+      lastCompleted: json['lastCompleted'] != null 
+          ? DateTime.parse(json['lastCompleted'] as String) 
+          : null,
+      completedDates: (json['completedDates'] as List<dynamic>?)
+              ?.map((dateStr) => DateTime.parse(dateStr as String))
+              .toSet() ?? 
+          <DateTime>{},
+      totalCompleted: json['totalCompleted'] as int? ?? 0,
+    );
   }
 }
 
@@ -122,53 +162,11 @@ class _HabitTrackerPageState extends State<HabitTrackerPage>
   ];
 
   // Sample habits data
-  List<Habit> _habits = [
-    Habit(
-      id: '1',
-      name: 'Morning Workout',
-      emoji: '💪',
-      color: Colors.orange,
-      category: 'Fitness',
-      currentStreak: 5,
-      totalCompleted: 45,
-    ),
-    Habit(
-      id: '2',
-      name: 'Meditation',
-      emoji: '🧘‍♀️',
-      color: Colors.purple,
-      category: 'Mindfulness',
-      currentStreak: 12,
-      totalCompleted: 78,
-    ),
-    Habit(
-      id: '3',
-      name: 'Read Books',
-      emoji: '📚',
-      color: Colors.blue,
-      category: 'Learning',
-      currentStreak: 7,
-      totalCompleted: 34,
-    ),
-    Habit(
-      id: '4',
-      name: 'Drink Water',
-      emoji: '💧',
-      color: Colors.cyan,
-      category: 'Health',
-      currentStreak: 3,
-      totalCompleted: 89,
-    ),
-    Habit(
-      id: '5',
-      name: 'Practice Guitar',
-      emoji: '🎸',
-      color: Colors.green,
-      category: 'Skills',
-      currentStreak: 15,
-      totalCompleted: 56,
-    ),
-  ];
+  List<Habit> _habits = [];
+
+  String _userEmail = '';
+  String _userName = '';
+  bool _isLoadingHabits = true;
 
   @override
   void initState() {
@@ -192,6 +190,161 @@ class _HabitTrackerPageState extends State<HabitTrackerPage>
       duration: const Duration(milliseconds: 800),
       vsync: this,
     );
+
+    _initUserAndHabits();
+  }
+
+  Future<void> _initUserAndHabits() async {
+    final email = await AuthService.getCurrentUserEmail();
+    final name = await AuthService.getCurrentUserName();
+    setState(() {
+      _userEmail = email ?? '';
+      _userName = name ?? 'Hero';
+    });
+    await _loadUserHabits();
+  }
+
+  Future<void> _loadUserHabits() async {
+    if (_userEmail.isEmpty) return;
+
+    // 1. Try to load from Firebase Firestore if online
+    if (FirebaseService.isConnected) {
+      final dbHabits = await FirebaseService.getHabits(_userEmail);
+      if (dbHabits != null) {
+        if (dbHabits.isEmpty) {
+          // If Firestore has no habits, check if we have local habits in SharedPreferences
+          final localHabitsList = await _getLocalHabitsList();
+          if (localHabitsList.isNotEmpty) {
+            // Upload local habits to Cloud Firestore
+            setState(() {
+              _habits = localHabitsList;
+              _isLoadingHabits = false;
+            });
+            await _saveUserHabits(); // This uploads them to Firestore and caches them locally
+            return;
+          }
+        } else {
+          // Firestore has habits, load them
+          final loadedHabits = dbHabits.map((item) => Habit.fromJson(item)).toList();
+          setState(() {
+            _habits = loadedHabits;
+            _isLoadingHabits = false;
+          });
+          // Cache locally for offline access
+          await _saveUserHabitsLocally();
+          return;
+        }
+      }
+    }
+
+    // 2. Local fallback if offline or db error
+    await _loadUserHabitsLocally();
+  }
+
+  Future<List<Habit>> _getLocalHabitsList() async {
+    final prefs = await SharedPreferences.getInstance();
+    final habitsJsonStr = prefs.getString('habits_$_userEmail');
+    if (habitsJsonStr != null) {
+      try {
+        final List<dynamic> decodedList = jsonDecode(habitsJsonStr);
+        return decodedList.map((item) => Habit.fromJson(item)).toList();
+      } catch (e) {
+        return [];
+      }
+    }
+    return [];
+  }
+
+  Future<void> _loadUserHabitsLocally() async {
+    final prefs = await SharedPreferences.getInstance();
+    final habitsJsonStr = prefs.getString('habits_$_userEmail');
+    if (habitsJsonStr != null) {
+      try {
+        final List<dynamic> decodedList = jsonDecode(habitsJsonStr);
+        final loadedHabits = decodedList.map((item) => Habit.fromJson(item)).toList();
+        setState(() {
+          _habits = loadedHabits;
+          _isLoadingHabits = false;
+        });
+      } catch (e) {
+        _seedDefaultHabits();
+      }
+    } else {
+      _seedDefaultHabits();
+    }
+  }
+
+  Future<void> _saveUserHabitsLocally() async {
+    final prefs = await SharedPreferences.getInstance();
+    final list = _habits.map((habit) => habit.toJson()).toList();
+    await prefs.setString('habits_$_userEmail', jsonEncode(list));
+  }
+
+  void _seedDefaultHabits() {
+    setState(() {
+      _habits = [
+        Habit(
+          id: '1',
+          name: 'Morning Workout',
+          emoji: '💪',
+          color: Colors.orange,
+          category: 'Fitness',
+          currentStreak: 5,
+          totalCompleted: 45,
+        ),
+        Habit(
+          id: '2',
+          name: 'Meditation',
+          emoji: '🧘‍♀️',
+          color: Colors.purple,
+          category: 'Mindfulness',
+          currentStreak: 12,
+          totalCompleted: 78,
+        ),
+        Habit(
+          id: '3',
+          name: 'Read Books',
+          emoji: '📚',
+          color: Colors.blue,
+          category: 'Learning',
+          currentStreak: 7,
+          totalCompleted: 34,
+        ),
+        Habit(
+          id: '4',
+          name: 'Drink Water',
+          emoji: '💧',
+          color: Colors.cyan,
+          category: 'Health',
+          currentStreak: 3,
+          totalCompleted: 89,
+        ),
+        Habit(
+          id: '5',
+          name: 'Practice Guitar',
+          emoji: '🎸',
+          color: Colors.green,
+          category: 'Skills',
+          currentStreak: 15,
+          totalCompleted: 56,
+        ),
+      ];
+      _isLoadingHabits = false;
+    });
+    _saveUserHabits();
+  }
+
+  Future<void> _saveUserHabits() async {
+    if (_userEmail.isEmpty) return;
+    
+    // Always save locally first
+    await _saveUserHabitsLocally();
+
+    // Sync with Cloud Firestore if connected
+    if (FirebaseService.isConnected) {
+      final list = _habits.map((habit) => habit.toJson()).toList();
+      await FirebaseService.saveHabits(_userEmail, list);
+    }
   }
 
   @override
@@ -276,6 +429,7 @@ class _HabitTrackerPageState extends State<HabitTrackerPage>
         _celebrateStreak(habit.currentStreak, habit.color);
       }
     });
+    _saveUserHabits();
   }
 
   void _addNewHabit() {
@@ -292,6 +446,7 @@ class _HabitTrackerPageState extends State<HabitTrackerPage>
     setState(() {
       _habits.add(newHabit);
     });
+    _saveUserHabits();
 
     _smallCelebration.play();
     HapticFeedback.lightImpact();
@@ -896,8 +1051,12 @@ class _HabitTrackerPageState extends State<HabitTrackerPage>
   Widget _buildStatsOverview() {
     final totalHabits = _habits.length;
     final completedToday = _habits.where((h) => h.isCompletedToday).length;
-    final avgStreak = _habits.map((h) => h.currentStreak).reduce((a, b) => a + b) / totalHabits;
-    final totalCompleted = _habits.map((h) => h.totalCompleted).reduce((a, b) => a + b);
+    final avgStreak = totalHabits > 0 
+        ? _habits.map((h) => h.currentStreak).reduce((a, b) => a + b) / totalHabits 
+        : 0.0;
+    final totalCompleted = totalHabits > 0 
+        ? _habits.map((h) => h.totalCompleted).reduce((a, b) => a + b) 
+        : 0;
 
     return Container(
       margin: const EdgeInsets.all(16),
@@ -921,9 +1080,9 @@ class _HabitTrackerPageState extends State<HabitTrackerPage>
       ),
       child: Column(
         children: [
-          const Text(
-            '📊 Today\'s Progress',
-            style: TextStyle(
+          Text(
+            '📊 $_userName\'s Progress',
+            style: const TextStyle(
               color: Colors.white,
               fontSize: 20,
               fontWeight: FontWeight.bold,
@@ -1127,14 +1286,21 @@ class _HabitTrackerPageState extends State<HabitTrackerPage>
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Text(
-                        '✨ Epic Habits',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 28,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ).animate().shimmer(duration: 3000.ms),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            '✨ Epic Habits',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 28,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ).animate().shimmer(duration: 3000.ms),
+                          const SizedBox(height: 4),
+                          _buildConnectionStatusPill(),
+                        ],
+                      ),
                       Row(
                         children: [
                           IconButton(
@@ -1153,6 +1319,17 @@ class _HabitTrackerPageState extends State<HabitTrackerPage>
                               HapticFeedback.lightImpact();
                             },
                           ),
+                          IconButton(
+                            icon: const Icon(Icons.logout, color: Colors.white),
+                            onPressed: () async {
+                              final navigator = Navigator.of(context);
+                              await AuthService.logout();
+                              navigator.pushReplacement(
+                                MaterialPageRoute(builder: (context) => const AuthPage()),
+                              );
+                              HapticFeedback.mediumImpact();
+                            },
+                          ),
                         ],
                       ),
                     ],
@@ -1162,13 +1339,19 @@ class _HabitTrackerPageState extends State<HabitTrackerPage>
                 _buildStatsOverview(),
 
                 Expanded(
-                  child: ListView.builder(
-                    padding: const EdgeInsets.only(bottom: 20),
-                    itemCount: _habits.length,
-                    itemBuilder: (context, index) {
-                      return _buildHabitCard(_habits[index]);
-                    },
-                  ),
+                  child: _isLoadingHabits
+                      ? const Center(
+                          child: CircularProgressIndicator(
+                            color: Colors.white,
+                          ),
+                        )
+                      : ListView.builder(
+                          padding: const EdgeInsets.only(bottom: 20),
+                          itemCount: _habits.length,
+                          itemBuilder: (context, index) {
+                            return _buildHabitCard(_habits[index]);
+                          },
+                        ),
                 ),
               ],
             ),
@@ -1191,6 +1374,42 @@ class _HabitTrackerPageState extends State<HabitTrackerPage>
       ).animate()
           .scale(delay: 1000.ms)
           .shimmer(duration: 2000.ms),
+    );
+  }
+
+  Widget _buildConnectionStatusPill() {
+    final bool online = FirebaseService.isConnected;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: (online ? Colors.greenAccent : Colors.orangeAccent).withOpacity(0.1),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: (online ? Colors.greenAccent : Colors.orangeAccent).withOpacity(0.3),
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 6,
+            height: 6,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: online ? Colors.greenAccent : Colors.orangeAccent,
+            ),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            online ? 'Firebase Synced' : 'Offline Fallback Mode',
+            style: TextStyle(
+              fontSize: 10,
+              fontWeight: FontWeight.w600,
+              color: online ? Colors.greenAccent : Colors.orangeAccent,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

@@ -179,16 +179,15 @@ Contributions are highly encouraged! Here's how you can help:
 
 ---
 
-## 💬 Connect & Support
+## 👤 Author
 
-For questions, feedback, or collaborations:
+Developed with ❤️ by **Jamal Abdi**.
+
+For questions, feedback, or collaborations, feel free to reach out:
 
 <div align="center">
 
-[![GitHub](https://img.shields.io/badge/GitHub-Follow-181717?logo=github&logoColor=white)](https://github.com/PHom798)
-[![Twitter](https://img.shields.io/badge/Twitter-Follow-1DA1F2?logo=twitter&logoColor=white)](https://x.com/KishanP07684084)
-[![LinkedIn](https://img.shields.io/badge/LinkedIn-Connect-0077B5?logo=linkedin&logoColor=white)](https://www.linkedin.com/in/hom-bdr-pathak-01a3bb210)
-[![Email](https://img.shields.io/badge/Email-Contact-D14836?logo=gmail&logoColor=white)](pathakhom17@gmail.com)
+[![GitHub](https://img.shields.io/badge/GitHub-Follow-181717?logo=github&logoColor=white)](https://github.com/jamalabdi)
 
 </div>
 
@@ -214,11 +213,11 @@ If this project helped you or inspired your work:
 
 <div align="center">
 
-![GitHub stars](https://img.shields.io/github/stars/PHom798/flutter-habit-tracker?style=social)
-![GitHub forks](https://img.shields.io/github/forks/PHom798/flutter-habit-tracker?style=social)
-![GitHub watchers](https://img.shields.io/github/watchers/PHom798/flutter-habit-tracker?style=social)
-![GitHub issues](https://img.shields.io/github/issues/PHom798/flutter-habit-tracker)
-![GitHub pull requests](https://img.shields.io/github/issues-pr/PHom798/flutter-habit-tracker)
+![GitHub stars](https://img.shields.io/github/stars/jamalabdi/flutter-habit-tracker?style=social)
+![GitHub forks](https://img.shields.io/github/forks/jamalabdi/flutter-habit-tracker?style=social)
+![GitHub watchers](https://img.shields.io/github/watchers/jamalabdi/flutter-habit-tracker?style=social)
+![GitHub issues](https://img.shields.io/github/issues/jamalabdi/flutter-habit-tracker)
+![GitHub pull requests](https://img.shields.io/github/issues-pr/jamalabdi/flutter-habit-tracker)
 
 </div>
 
